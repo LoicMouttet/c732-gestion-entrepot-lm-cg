@@ -3,10 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Entrepot;
+use App\Models\Produit;
 use App\Models\Stock;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 
 class EntrepotController extends Controller
 {
@@ -67,7 +71,6 @@ class EntrepotController extends Controller
                 ->get();
         }
 
-        // CORRECTION ICI : On pointe vers 'entrepots.index' au lieu de 'OLD_home'
         return view('entrepots.index', compact('entrepots', 'resultats', 'search'));
     }
 
@@ -92,9 +95,238 @@ class EntrepotController extends Controller
     public function show($id)
     {
         $entrepot = Entrepot::with('stocks.produit')->findOrFail($id);
+        $produitsCatalogue = Produit::orderBy('nom')->get();
 
-        // CORRECTION ICI : On pointe vers 'entrepots.show' au lieu de 'OLD_show'
-        return view('entrepots.show', compact('entrepot'));
+        return view('entrepots.show', compact('entrepot', 'produitsCatalogue'));
+    }
+
+    /**
+     * Ajouter un article / stock dans un entrepôt :
+     * - mode 'new' : crée un nouveau produit + la ligne de stock
+     * - mode 'existing' : reprend un produit existant de la table produits + crée/incrémente la ligne de stock
+     */
+    public function storeStock(Request $request, $id)
+    {
+        $entrepot = Entrepot::findOrFail($id);
+        $mode = $request->input('mode', 'new');
+
+        if ($mode === 'existing') {
+            $validated = $request->validate([
+                'produit_id' => ['required', 'integer', 'exists:produits,id'],
+                'quantite' => ['required', 'integer', 'min:0'],
+            ], [
+                'produit_id.required' => 'Veuillez sélectionner un article existant.',
+                'produit_id.exists' => 'L’article sélectionné n’existe pas dans le catalogue.',
+                'quantite.required' => 'La quantité est obligatoire.',
+                'quantite.integer' => 'La quantité doit être un nombre entier (pas de décimales).',
+                'quantite.min' => 'La quantité ne peut pas être négative.',
+            ]);
+
+            return DB::transaction(function () use ($entrepot, $validated) {
+                $now = now();
+                $produit = Produit::findOrFail($validated['produit_id']);
+
+                $stock = Stock::where('entrepot_id', $entrepot->id)
+                    ->where('produit_id', $produit->id)
+                    ->first();
+
+                if ($stock) {
+                    $updateData = [
+                        'quantite' => (int) $stock->quantite + (int) $validated['quantite'],
+                    ];
+                    if (Schema::hasColumn('stocks', 'dateMaj')) {
+                        $updateData['dateMaj'] = $now;
+                    }
+                    $stock->update($updateData);
+                } else {
+                    $stockData = [
+                        'entrepot_id' => $entrepot->id,
+                        'produit_id' => $produit->id,
+                        'quantite' => (int) $validated['quantite'],
+                    ];
+
+                    if (Schema::hasColumn('stocks', 'entreprise_cliente_id')) {
+                        $stockData['entreprise_cliente_id'] = $entrepot->entreprise_cliente_id ?? 1;
+                    }
+                    if (Schema::hasColumn('stocks', 'dateMaj')) {
+                        $stockData['dateMaj'] = $now;
+                    }
+                    if (Schema::hasColumn('stocks', 'dateCreation')) {
+                        $stockData['dateCreation'] = $now;
+                    }
+
+                    $stock = Stock::create($stockData);
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Stock mis à jour avec l’article existant.',
+                    'stock' => $stock->load('produit'),
+                ], 201);
+            });
+        }
+
+        $validated = $request->validate([
+            'reference' => ['required', 'string', 'regex:/^ART-\d{4}$/', Rule::unique('produits', 'reference')],
+            'nom' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'categorie' => ['required', 'string', 'max:100'],
+            'quantite' => ['required', 'integer', 'min:0'],
+        ], [
+            'reference.required' => 'La référence est obligatoire.',
+            'reference.regex' => 'La référence doit respecter exactement le format ART-xxxx (4 chiffres, ex. : ART-1234).',
+            'reference.unique' => 'Cette référence existe déjà dans la table produits : utilisez l’option "Article existant".',
+            'nom.required' => 'Le nom du produit est obligatoire.',
+            'description.max' => 'La description ne peut pas dépasser 500 caractères.',
+            'categorie.required' => 'La catégorie est obligatoire.',
+            'quantite.required' => 'La quantité est obligatoire.',
+            'quantite.integer' => 'La quantité doit être un nombre entier (pas de décimales).',
+            'quantite.min' => 'La quantité ne peut pas être négative.',
+        ]);
+
+        return DB::transaction(function () use ($entrepot, $validated) {
+            $now = now();
+
+            $produitData = [
+                'reference' => $validated['reference'],
+                'nom' => $validated['nom'],
+            ];
+
+            if (Schema::hasColumn('produits', 'description')) {
+                $produitData['description'] = $validated['description'] !== '' ? $validated['description'] : null;
+            } elseif (Schema::hasColumn('produits', 'libelle')) {
+                $produitData['libelle'] = $validated['description'] !== '' ? $validated['description'] : null;
+            }
+
+            if (Schema::hasColumn('produits', 'categorie')) {
+                $produitData['categorie'] = $validated['categorie'];
+            } elseif (Schema::hasColumn('produits', 'categorie_libelle')) {
+                $produitData['categorie_libelle'] = $validated['categorie'];
+            }
+
+            if (Schema::hasColumn('produits', 'dateMaj')) {
+                $produitData['dateMaj'] = $now;
+            }
+            if (Schema::hasColumn('produits', 'dateCreation')) {
+                $produitData['dateCreation'] = $now;
+            }
+
+            $produit = Produit::create($produitData);
+
+            $stockData = [
+                'entrepot_id' => $entrepot->id,
+                'produit_id' => $produit->id,
+                'quantite' => (int) $validated['quantite'],
+            ];
+
+            if (Schema::hasColumn('stocks', 'entreprise_cliente_id')) {
+                $stockData['entreprise_cliente_id'] = $entrepot->entreprise_cliente_id ?? 1;
+            }
+            if (Schema::hasColumn('stocks', 'dateMaj')) {
+                $stockData['dateMaj'] = $now;
+            }
+            if (Schema::hasColumn('stocks', 'dateCreation')) {
+                $stockData['dateCreation'] = $now;
+            }
+
+            $stock = Stock::create($stockData);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Nouvel article créé et ajouté au stock.',
+                'stock' => $stock->load('produit'),
+            ], 201);
+        });
+    }
+
+    /**
+     * Modifier un article / stock existant
+     */
+    public function updateStock(Request $request, $stockId)
+    {
+        $stock = Stock::with('produit')->findOrFail($stockId);
+
+        $uniqueRefRule = Rule::unique('produits', 'reference');
+        if ($stock->produit_id) {
+            $uniqueRefRule = $uniqueRefRule->ignore($stock->produit_id);
+        }
+
+        $validated = $request->validate([
+            'reference' => ['required', 'string', 'regex:/^ART-\d{4}$/', $uniqueRefRule],
+            'nom' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'categorie' => ['required', 'string', 'max:100'],
+            'quantite' => ['required', 'integer', 'min:0'],
+        ], [
+            'reference.required' => 'La référence est obligatoire.',
+            'reference.regex' => 'La référence doit respecter exactement le format ART-xxxx (4 chiffres, ex. : ART-1234).',
+            'reference.unique' => 'Cette référence existe déjà sur un autre article.',
+            'nom.required' => 'Le nom du produit est obligatoire.',
+            'description.max' => 'La description ne peut pas dépasser 500 caractères.',
+            'categorie.required' => 'La catégorie est obligatoire.',
+            'quantite.required' => 'La quantité est obligatoire.',
+            'quantite.integer' => 'La quantité doit être un nombre entier (pas de décimales).',
+            'quantite.min' => 'La quantité ne peut pas être négative.',
+        ]);
+
+        return DB::transaction(function () use ($stock, $validated) {
+            $now = now();
+
+            if ($stock->produit) {
+                $produitData = [
+                    'reference' => $validated['reference'],
+                    'nom' => $validated['nom'],
+                ];
+
+                if (Schema::hasColumn('produits', 'description')) {
+                    $produitData['description'] = $validated['description'] !== '' ? $validated['description'] : null;
+                } elseif (Schema::hasColumn('produits', 'libelle')) {
+                    $produitData['libelle'] = $validated['description'] !== '' ? $validated['description'] : null;
+                }
+
+                if (Schema::hasColumn('produits', 'categorie')) {
+                    $produitData['categorie'] = $validated['categorie'];
+                } elseif (Schema::hasColumn('produits', 'categorie_libelle')) {
+                    $produitData['categorie_libelle'] = $validated['categorie'];
+                }
+
+                if (Schema::hasColumn('produits', 'dateMaj')) {
+                    $produitData['dateMaj'] = $now;
+                }
+
+                $stock->produit->update($produitData);
+            }
+
+            $stockData = [
+                'quantite' => (int) $validated['quantite'],
+            ];
+
+            if (Schema::hasColumn('stocks', 'dateMaj')) {
+                $stockData['dateMaj'] = $now;
+            }
+
+            $stock->update($stockData);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Article mis à jour.',
+                'stock' => $stock->fresh('produit'),
+            ], 200);
+        });
+    }
+
+    /**
+     * Supprimer un article / stock
+     */
+    public function destroyStock($stockId)
+    {
+        $stock = Stock::findOrFail($stockId);
+        $stock->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Article supprimé du stock.',
+        ], 200);
     }
 
     // ==========================================

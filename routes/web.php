@@ -69,4 +69,9 @@ Route::post('/logout', function (Request $request) {
 Route::middleware('auth')->group(function () {
     Route::get('/entrepots', [EntrepotController::class, 'index'])->name('home');
     Route::get('/entrepots/{id}', [EntrepotController::class, 'show'])->name('entrepots.show');
+
+    // Gestion des stocks d'un entrepôt (Ajout, Modification, Suppression)
+    Route::post('/entrepots/{id}/stocks', [EntrepotController::class, 'storeStock'])->name('stocks.store');
+    Route::put('/stocks/{stockId}', [EntrepotController::class, 'updateStock'])->name('stocks.update');
+    Route::delete('/stocks/{stockId}', [EntrepotController::class, 'destroyStock'])->name('stocks.destroy');
 });
