@@ -14,6 +14,12 @@
             : collect(['Épicerie', 'Produits frais', 'Boissons', 'Entretien & Hygiène']);
 
         $catalogue = $produitsCatalogue ?? \App\Models\Produit::orderBy('nom')->get();
+
+        $totalQuantiteStock = (float) $entrepot->stocks->sum('quantite');
+        $capaciteTotale = (float) ($entrepot->capaciteTotale ?? 0);
+        $tauxOccupation = $capaciteTotale > 0
+            ? (int) round(min(100, max(0, ($totalQuantiteStock / $capaciteTotale) * 100)))
+            : 0;
     @endphp
 
         <!-- En-tête de la page de l'entrepôt -->
@@ -35,11 +41,16 @@
     <!-- Taux d'occupation -->
     <div class="bg-white p-5 rounded-lg border border-gray-200 shadow-sm mb-6">
         <div class="flex justify-between items-center mb-2">
-            <span class="text-sm font-medium text-gray-700">Taux d'occupation</span>
-            <span class="text-sm font-bold text-gray-900">75%</span>
+            <span class="text-sm font-medium text-gray-700">
+                Taux d'occupation
+                @if($capaciteTotale > 0)
+                    <span class="text-xs text-gray-400 font-normal ml-1">({{ (int) $totalQuantiteStock }} / {{ (int) $capaciteTotale }} pcs)</span>
+                @endif
+            </span>
+            <span class="text-sm font-bold text-gray-900">{{ $tauxOccupation }}%</span>
         </div>
         <div class="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
-            <div class="bg-blue-900 h-2.5 rounded-full" style="width: 75%"></div>
+            <div class="bg-blue-900 h-2.5 rounded-full transition-all duration-300" style="width: {{ $tauxOccupation }}%"></div>
         </div>
     </div>
 
