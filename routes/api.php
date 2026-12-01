@@ -29,7 +29,7 @@ Route::prefix('internal')->group(function () {
     });
 });
 
-// API EXTERNE (Destinée aux services tiers ou clients extérieurs)
+// API EXTERNE (version 1)
 Route::prefix('v1')->group(function () {
 
     // Routes publiques (Lecture)

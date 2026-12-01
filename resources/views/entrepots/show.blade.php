@@ -1,7 +1,20 @@
 @extends('layouts.app')
 
 @section('content')
-    <!-- En-tête de la page de l'entrepôt -->
+    @php
+        $categoriesEntrepot = $entrepot->stocks
+            ->map(fn($stock) => $stock->produit->categorie ?? null)
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        $categoriesModal = $categoriesEntrepot->isNotEmpty()
+            ? $categoriesEntrepot
+            : collect(['Épicerie', 'Produits frais', 'Boissons', 'Entretien & Hygiène']);
+    @endphp
+
+        <!-- En-tête de la page de l'entrepôt -->
     <div class="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
             <h1 class="text-2xl font-bold text-gray-800">{{ $entrepot->nom }}</h1>
@@ -37,8 +50,9 @@
         <div class="flex items-center gap-3 w-full md:w-auto justify-end">
             <select id="categoryFilter" onchange="filterTable()" class="bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-900">
                 <option value="">Toutes les catégories</option>
-                <option value="Emballage">Emballage</option>
-                <option value="Stockage">Stockage</option>
+                @foreach($categoriesEntrepot as $categorie)
+                    <option value="{{ $categorie }}">{{ $categorie }}</option>
+                @endforeach
             </select>
         </div>
     </div>
@@ -52,7 +66,6 @@
                 <th class="py-3.5 px-6">Nom du Produit</th>
                 <th class="py-3.5 px-6">Catégorie</th>
                 <th class="py-3.5 px-6">Quantité</th>
-                <th class="py-3.5 px-6">Emplacement</th>
                 <th class="py-3.5 px-6 text-right">Actions</th>
             </tr>
             </thead>
@@ -67,7 +80,6 @@
                         </span>
                     </td>
                     <td class="py-4 px-6 font-semibold">{{ $stock->quantite }} pcs</td>
-                    <td class="py-4 px-6 text-gray-500">{{ $stock->emplacement ?? 'Non assigné' }}</td>
                     <td class="py-4 px-6 text-right space-x-3">
                         <button class="text-blue-600 hover:text-blue-900 transition"><i class="fa-solid fa-pen"></i></button>
                         <button class="text-red-600 hover:text-red-900 transition"><i class="fa-solid fa-trash"></i></button>
@@ -75,7 +87,7 @@
                 </tr>
             @empty
                 <tr>
-                    <td colspan="6" class="py-6 text-center text-gray-500 text-sm">
+                    <td colspan="5" class="py-6 text-center text-gray-500 text-sm">
                         Aucun article en stock pour le moment dans cet entrepôt.
                     </td>
                 </tr>
@@ -103,19 +115,14 @@
                 <div>
                     <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Catégorie</label>
                     <select id="modalCategory" class="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-900">
-                        <option value="Emballage">Emballage</option>
-                        <option value="Stockage">Stockage</option>
+                        @foreach($categoriesModal as $categorie)
+                            <option value="{{ $categorie }}">{{ $categorie }}</option>
+                        @endforeach
                     </select>
                 </div>
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Quantité</label>
-                        <input type="number" id="modalQty" placeholder="Ex: 50" class="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-900">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Emplacement</label>
-                        <input type="text" id="modalLocation" placeholder="Ex: Allée C - Travée 2" class="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-900">
-                    </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Quantité</label>
+                    <input type="number" id="modalQty" placeholder="Ex: 50" class="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-900">
                 </div>
             </div>
             <div class="bg-gray-50 px-6 py-3 flex justify-end gap-3 border-t border-gray-200">
@@ -164,17 +171,15 @@
             document.getElementById('modalRef').value = "";
             document.getElementById('modalName').value = "";
             document.getElementById('modalQty').value = "";
-            document.getElementById('modalLocation').value = "";
             document.getElementById('stockModal').classList.remove('hidden');
         }
 
-        function openEditModal(name, ref, category, qty, location) {
+        function openEditModal(name, ref, category, qty) {
             document.getElementById('modalTitle').innerText = "Modifier l'article";
             document.getElementById('modalRef').value = ref;
             document.getElementById('modalName').value = name;
             document.getElementById('modalCategory').value = category;
             document.getElementById('modalQty').value = qty;
-            document.getElementById('modalLocation').value = location;
             document.getElementById('stockModal').classList.remove('hidden');
         }
 
